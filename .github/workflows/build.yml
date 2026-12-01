@@ -1,11 +1,15 @@
 name: Build
 # Builds the branch that was pushed: master publishes into binaries (the branch
 # the release tags point at), rx-timestamps into binaries-rx-timestamps,
-# leaving master's binaries untouched. A push to a ci/** branch or a manual run
-# builds and tests only (nothing is published).
+# leaving master's binaries untouched. A push to a ci/** branch, a pull request
+# into master or rx-timestamps, or a manual run builds and tests only (nothing is
+# published). A pull request builds the merge of its head into its base, so every
+# PR shows the same build and per-Node-version tests as a check before it merges.
 on:
   push:
     branches: [ master, rx-timestamps, 'ci/**' ]
+  pull_request:
+    branches: [ master, rx-timestamps ]
   workflow_dispatch:
 jobs:
   build:
@@ -92,8 +96,16 @@ jobs:
           node --version
           npm --version
 
-          git clone --depth 1 --recursive --branch "$SOURCE_BRANCH" https://github.com/GSKruschewsky/uWebSockets.js.git
+          # SOURCE_SHA is the commit this run was started for: the pushed commit or, for a
+          # pull request, the merge of its head into the base. Fetched by hash, not by ref
+          # name: a branch or refs/pull/<n>/merge can move on during the installs above,
+          # and the check must report on the commit it is attached to.
+          git init -q uWebSockets.js
           cd uWebSockets.js
+          git remote add origin https://github.com/GSKruschewsky/uWebSockets.js.git
+          git fetch --depth 1 origin "$SOURCE_SHA"
+          git checkout -q FETCH_HEAD
+          git submodule update --init --recursive
           SOURCE_COMMIT=$(git rev-parse HEAD)
           if [ "$SOURCE_BRANCH" = master ]; then BIN_BRANCH=binaries; else BIN_BRANCH="binaries-${SOURCE_BRANCH}"; fi
 
@@ -112,6 +124,26 @@ jobs:
           node sni.js
           cd ..
 
+          # Every binary must register, load and pass the whole suite under its own Node.js major,
+          # not only the one the tests above ran on (Node 24): v1.0.13-v1.0.16 published a Node 22
+          # binary whose addon had failed to compile, and Node 22 refused it ("Module did not
+          # self-register"). Node 22.19 is the version production hosts run.
+          for f in dist/uws_*.node; do
+            abi="${f##*_}"; abi="${abi%.node}"
+            nm -D --defined-only "$f" | grep -q " node_register_module_v${abi}\$" || { echo "$f does not export node_register_module_v${abi}"; exit 1; }
+          done
+          for NV in v22.19.0 v25.9.0 v26.14.0; do
+            mkdir -p "/opt/node-$NV"
+            curl -fsSL "https://nodejs.org/dist/${NV}/node-${NV}-linux-${NODE_ARCH}.tar.gz" | tar xz -C "/opt/node-$NV" --strip-components=1
+            "/opt/node-$NV/bin/node" -e "const uWS = require('./dist/uws.js'); if (typeof uWS.App !== 'function' || typeof uWS.nowNs !== 'function') throw new Error('incomplete module'); console.log('Node ' + process.version + ' (ABI ' + process.versions.modules + '): the binary loads')"
+            cd tests
+            for t in smoke.js rxtimestamps.js messageview.js hostname.js resolve-error.js connect-overlap.js connect-timeout.js sni.js; do
+              echo "=== Node $NV: $t"
+              "/opt/node-$NV/bin/node" "$t"
+            done
+            cd ..
+          done
+
           ls dist
           # Every binary must keep running on glibc 2.31 hosts
           for f in dist/*.node; do
@@ -123,6 +155,19 @@ jobs:
             exit 0
           fi
 
+          # Publish only while this run's commit is still the tip of its branch. The build
+          # above is of this run's own commit, so a re-run of an older push, or an older run
+          # that finishes late, would otherwise put older binaries over a newer commit's.
+          # The newer push's own run publishes those.
+          still_tip() {
+            TIP=$(git ls-remote origin "refs/heads/$SOURCE_BRANCH") || { echo "Cannot read the tip of $SOURCE_BRANCH"; exit 1; }
+            TIP=${TIP%%[[:space:]]*}
+            [ "$TIP" = "$SOURCE_COMMIT" ] && return 0
+            echo "$SOURCE_BRANCH has moved on to $TIP: not publishing the binaries of $SOURCE_COMMIT"
+            return 1
+          }
+          still_tip || exit 0
+
           git config --global user.email "61966264+GSKruschewsky@users.noreply.github.com"
           git config --global user.name "GSKruschewsky"
           # The noreply address: GitHub rejects pushes whose commits carry a private email (GH007)
@@ -133,6 +178,7 @@ jobs:
           # other's freshly pushed binaries.
           pushed=""
           for attempt in 1 2 3 4 5; do
+            still_tip || exit 0
             # The branch's binaries branch, seeded from master's on the first run
             git fetch origin "$BIN_BRANCH" || git fetch origin binaries
             git checkout -B "$BIN_BRANCH" FETCH_HEAD
@@ -191,6 +237,7 @@ jobs:
             -e SECRET="$SECRET" \
             -e GITHUB_OS="${{ matrix.os }}" \
             -e SOURCE_BRANCH="${{ github.ref_name }}" \
+            -e SOURCE_SHA="${{ github.sha }}" \
             -e EVENT_NAME="${{ github.event_name }}" \
             -e PUBLISH="$PUBLISH" \
             -v "$PWD:/work" \
