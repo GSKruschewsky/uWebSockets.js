@@ -96,12 +96,14 @@ jobs:
           node --version
           npm --version
 
-          # SOURCE_REF is the pushed branch (refs/heads/...) or, for a pull request, the
-          # merge of its head into the base (refs/pull/<n>/merge)
+          # SOURCE_SHA is the commit this run was started for: the pushed commit or, for a
+          # pull request, the merge of its head into the base. Fetched by hash, not by ref
+          # name: a branch or refs/pull/<n>/merge can move on during the installs above,
+          # and the check must report on the commit it is attached to.
           git init -q uWebSockets.js
           cd uWebSockets.js
           git remote add origin https://github.com/GSKruschewsky/uWebSockets.js.git
-          git fetch --depth 1 origin "$SOURCE_REF"
+          git fetch --depth 1 origin "$SOURCE_SHA"
           git checkout -q FETCH_HEAD
           git submodule update --init --recursive
           SOURCE_COMMIT=$(git rev-parse HEAD)
@@ -221,7 +223,7 @@ jobs:
             -e SECRET="$SECRET" \
             -e GITHUB_OS="${{ matrix.os }}" \
             -e SOURCE_BRANCH="${{ github.ref_name }}" \
-            -e SOURCE_REF="${{ github.ref }}" \
+            -e SOURCE_SHA="${{ github.sha }}" \
             -e EVENT_NAME="${{ github.event_name }}" \
             -e PUBLISH="$PUBLISH" \
             -v "$PWD:/work" \
