@@ -38,14 +38,38 @@ const char *ARM64 = "arm64";
 const char *X64 = "x64";
 
 /* System, but with string replace */
-int run(const char *cmd, ...) {
+int vrun(const char *cmd, va_list args) {
     char buf[2048];
+    int len = vsnprintf(buf, sizeof(buf), cmd, args);
+    if (len < 0 || len >= (int) sizeof(buf)) {
+        fprintf(stderr, "[build] a command does not fit in %d bytes: stopping the build\n", (int) sizeof(buf));
+        exit(1);
+    }
+    printf("--> %s\n\n", buf);
+    fflush(stdout);
+    return system(buf);
+}
+
+int run(const char *cmd, ...) {
     va_list args;
     va_start(args, cmd);
-    vsprintf(buf, cmd, args);
+    int ret = vrun(cmd, args);
     va_end(args);
-    printf("--> %s\n\n", buf);
-    return system(buf);
+    return ret;
+}
+
+/* run(), but a failure ends the build. Used for every compile and link of the addon: a failed compile must
+ * never be linked from the objects left over and shipped (v1.0.13-v1.0.16 published a Node 22 binary without
+ * the addon, which Node refuses to load with "Module did not self-register"). */
+void must_run(const char *cmd, ...) {
+    va_list args;
+    va_start(args, cmd);
+    int ret = vrun(cmd, args);
+    va_end(args);
+    if (ret != 0) {
+        fprintf(stderr, "\n[build] the command above failed (status %d): stopping the build\n", ret);
+        exit(1);
+    }
 }
 
 /* List of Node.js versions */
@@ -135,17 +159,17 @@ void build(char *compiler, char *cpp_compiler, char *cpp_linker, char *os, const
     char *cpp_shared = "-DWIN32_LEAN_AND_MEAN -DUWS_WITH_PROXY -DUWS_REMOTE_ADDRESS_USERSPACE -DLIBUS_USE_LIBUV -DLIBUS_USE_QUIC -I uWebSockets/uSockets/boringssl/include -pthread -DLIBUS_USE_OPENSSL" OPT_FLAGS " -c -fPIC -std=c++20 -I uWebSockets/uSockets/src -I uWebSockets/src src/addon.cpp uWebSockets/uSockets/src/crypto/sni_tree.cpp";
 
     for (unsigned int i = 0; i < sizeof(versions) / sizeof(struct node_version); i++) {
-        run("%s %s -I targets/node-%s/include/node", compiler, c_shared, versions[i].name);
-        run("%s %s -I targets/node-%s/include/node", cpp_compiler, cpp_shared, versions[i].name);
-        run("%s -pthread" LINK_FLAGS " *.o uWebSockets/uSockets/boringssl/%s/libssl.a uWebSockets/uSockets/boringssl/%s/libcrypto.a uWebSockets/uSockets/lsquic/%s/src/liblsquic/liblsquic.a -std=c++20 -shared %s -o dist/uws_%s_%s_%s.node", cpp_compiler, arch, arch, arch, cpp_linker, os, arch, versions[i].abi);
+        must_run("%s %s -I targets/node-%s/include/node", compiler, c_shared, versions[i].name);
+        must_run("%s %s -I targets/node-%s/include/node", cpp_compiler, cpp_shared, versions[i].name);
+        must_run("%s -pthread" LINK_FLAGS " *.o uWebSockets/uSockets/boringssl/%s/libssl.a uWebSockets/uSockets/boringssl/%s/libcrypto.a uWebSockets/uSockets/lsquic/%s/src/liblsquic/liblsquic.a -std=c++20 -shared %s -o dist/uws_%s_%s_%s.node", cpp_compiler, arch, arch, arch, cpp_linker, os, arch, versions[i].abi);
     }
 }
 
 void copy_files() {
 #ifdef IS_WINDOWS
-    run("copy \"src\\uws.js\" dist /Y");
+    must_run("copy \"src\\uws.js\" dist /Y");
 #else
-    run("cp src/uws.js dist/uws.js");
+    must_run("cp src/uws.js dist/uws.js");
 #endif
 }
 
@@ -156,9 +180,9 @@ void build_windows(char *compiler, char *cpp_compiler, char *cpp_linker, char *o
     char *cpp_shared = "-DWIN32_LEAN_AND_MEAN -DUWS_WITH_PROXY -DUWS_REMOTE_ADDRESS_USERSPACE -DLIBUS_USE_LIBUV -DLIBUS_USE_QUIC -IuWebSockets/uSockets/lsquic/include -IuWebSockets/uSockets/lsquic/wincompat -IuWebSockets/uSockets/boringssl/include -DLIBUS_USE_OPENSSL -O3 -c -std=c++20 -IuWebSockets/uSockets/src -IuWebSockets/src src/addon.cpp uWebSockets/uSockets/src/crypto/sni_tree.cpp";
 
     for (unsigned int i = 0; i < sizeof(versions) / sizeof(struct node_version); i++) {
-        run("%s %s -Itargets/node-%s/include/node", compiler, c_shared, versions[i].name);
-        run("%s %s -Itargets/node-%s/include/node", cpp_compiler, cpp_shared, versions[i].name);
-        run("%s -O3 *.o uWebSockets/uSockets/boringssl/%s/ssl.lib uWebSockets/uSockets/boringssl/%s/crypto.lib uWebSockets/uSockets/lsquic/src/liblsquic/Debug/lsquic.lib targets/node-%s/node.lib -ladvapi32 -std=c++20 -shared -o dist/uws_win32_%s_%s.node", cpp_compiler, arch, arch, versions[i].name, arch, versions[i].abi);
+        must_run("%s %s -Itargets/node-%s/include/node", compiler, c_shared, versions[i].name);
+        must_run("%s %s -Itargets/node-%s/include/node", cpp_compiler, cpp_shared, versions[i].name);
+        must_run("%s -O3 *.o uWebSockets/uSockets/boringssl/%s/ssl.lib uWebSockets/uSockets/boringssl/%s/crypto.lib uWebSockets/uSockets/lsquic/src/liblsquic/Debug/lsquic.lib targets/node-%s/node.lib -ladvapi32 -std=c++20 -shared -o dist/uws_win32_%s_%s.node", cpp_compiler, arch, arch, versions[i].name, arch, versions[i].abi);
     }
 }
 
