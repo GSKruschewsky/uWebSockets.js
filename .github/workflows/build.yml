@@ -155,6 +155,19 @@ jobs:
             exit 0
           fi
 
+          # Publish only while this run's commit is still the tip of its branch. The build
+          # above is of this run's own commit, so a re-run of an older push, or an older run
+          # that finishes late, would otherwise put older binaries over a newer commit's.
+          # The newer push's own run publishes those.
+          still_tip() {
+            TIP=$(git ls-remote origin "refs/heads/$SOURCE_BRANCH") || { echo "Cannot read the tip of $SOURCE_BRANCH"; exit 1; }
+            TIP=${TIP%%[[:space:]]*}
+            [ "$TIP" = "$SOURCE_COMMIT" ] && return 0
+            echo "$SOURCE_BRANCH has moved on to $TIP: not publishing the binaries of $SOURCE_COMMIT"
+            return 1
+          }
+          still_tip || exit 0
+
           git config --global user.email "61966264+GSKruschewsky@users.noreply.github.com"
           git config --global user.name "GSKruschewsky"
           # The noreply address: GitHub rejects pushes whose commits carry a private email (GH007)
@@ -165,6 +178,7 @@ jobs:
           # other's freshly pushed binaries.
           pushed=""
           for attempt in 1 2 3 4 5; do
+            still_tip || exit 0
             # The branch's binaries branch, seeded from master's on the first run
             git fetch origin "$BIN_BRANCH" || git fetch origin binaries
             git checkout -B "$BIN_BRANCH" FETCH_HEAD
