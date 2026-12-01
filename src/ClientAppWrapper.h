@@ -200,7 +200,7 @@ void uWS_ClientApp_ws(const FunctionCallbackInfo<Value> &args) {
                 HandleScope hs(isolate);
 
                 Local<ArrayBuffer> messageArrayBuffer;
-                Local<Value> messageValue = messageView ? RecvBufferView(isolate, loop, message, messageArrayBuffer) : (messageArrayBuffer = ArrayBuffer_New(isolate, (void *) message.data(), message.length()));
+                Local<Value> messageValue = messageView ? RecvBufferView(isolate, loop, message, messageArrayBuffer) : Local<Value>(messageArrayBuffer = ArrayBuffer_New(isolate, (void *) message.data(), message.length()));
 
                 int fromKernel = 0;
                 unsigned long long rxNs = us_loop_last_rx_timestamp(loop, &fromKernel);
@@ -223,7 +223,7 @@ void uWS_ClientApp_ws(const FunctionCallbackInfo<Value> &args) {
                 HandleScope hs(isolate);
 
                 Local<ArrayBuffer> messageArrayBuffer;
-                Local<Value> messageValue = messageView ? RecvBufferView(isolate, loop, message, messageArrayBuffer) : (messageArrayBuffer = ArrayBuffer_New(isolate, (void *) message.data(), message.length()));
+                Local<Value> messageValue = messageView ? RecvBufferView(isolate, loop, message, messageArrayBuffer) : Local<Value>(messageArrayBuffer = ArrayBuffer_New(isolate, (void *) message.data(), message.length()));
 
                 PerSocketData *perSocketData = (PerSocketData *) ws->getUserData();
                 Local<Value> argv[3] = {Local<Object>::New(isolate, perSocketData->socketPf),
