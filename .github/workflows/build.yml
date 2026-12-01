@@ -112,6 +112,26 @@ jobs:
           node sni.js
           cd ..
 
+          # Every binary must register and load under its own Node.js major, not only the one the
+          # tests above ran on: v1.0.13-v1.0.16 published a Node 22 binary whose addon had failed to
+          # compile, and Node 22 refused it ("Module did not self-register"). The whole suite then
+          # runs once more on Node 22, the oldest supported line (the one production hosts run).
+          for f in dist/uws_*.node; do
+            abi="${f##*_}"; abi="${abi%.node}"
+            nm -D --defined-only "$f" | grep -q " node_register_module_v${abi}\$" || { echo "$f does not export node_register_module_v${abi}"; exit 1; }
+          done
+          for NV in v22.19.0 v25.9.0 v26.14.0; do
+            mkdir -p "/opt/node-$NV"
+            curl -fsSL "https://nodejs.org/dist/${NV}/node-${NV}-linux-${NODE_ARCH}.tar.gz" | tar xz -C "/opt/node-$NV" --strip-components=1
+            "/opt/node-$NV/bin/node" -e "const uWS = require('./dist/uws.js'); if (typeof uWS.App !== 'function' || typeof uWS.nowNs !== 'function') throw new Error('incomplete module'); console.log('Node ' + process.version + ' (ABI ' + process.versions.modules + '): the binary loads')"
+          done
+          cd tests
+          for t in smoke.js rxtimestamps.js messageview.js hostname.js resolve-error.js connect-overlap.js connect-timeout.js sni.js; do
+            echo "=== Node v22.19.0: $t"
+            /opt/node-v22.19.0/bin/node "$t"
+          done
+          cd ..
+
           ls dist
           # Every binary must keep running on glibc 2.31 hosts
           for f in dist/*.node; do
