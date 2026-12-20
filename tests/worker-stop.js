@@ -11,8 +11,8 @@ const { spawnSync } = require('child_process');
 const net = require('net');
 
 const CASES = {
-  http: [ 'exit', 'throw', 'write', 'cork', 'upgrade', 'post' ],
-  after: [ 'client', 'server', 'client-timer', 'server-timer' ],
+  http: [ 'exit', 'throw', 'caught', 'write', 'cork', 'upgrade', 'post' ],
+  after: [ 'client', 'server', 'client-timer', 'server-timer', 'client-caught', 'server-caught' ],
   alive: [ 'throws' ],
 };
 const MESSAGES = 5000;
@@ -27,11 +27,14 @@ if (!isMainThread) {
   const listen = (app, then) => app.listen('127.0.0.1', 0, (token) => then(uWS.us_socket_local_port(token)));
   let exited = false;
   const exit = () => { exited = true; process.exit(0); };
+  // A common way to end after an exception: the thread stops a moment after the handler returned
+  const throwThenExit = () => { process.on('uncaughtException', () => process.nextTick(exit)); throw new Error('caught'); };
 
   if (kind === 'http') {
     const handler = (res) => {
       counts[0]++;
       if (how === 'throw') throw new Error('thrown in a handler');
+      if (how === 'caught') throwThenExit();
       if (how === 'write') res.write('partial');
       if (how === 'cork') res.cork(exit);
       exit();
@@ -41,13 +44,17 @@ if (!isMainThread) {
     else app.any('/*', handler);
     listen(app, (port) => parentPort.postMessage(port));
   } else if (kind === 'after') {
-    const [ side, timer ] = how.split('-');
+    const [ side, when ] = how.split('-');
     // Six connections that keep both sides busy, so that messages are waiting when the thread stops
     const burst = (ws) => { for (let i = 0; i < 40; i++) ws.send(`message ${i}`); };
     const received = (ws, from) => {
       if (from === side) {
         if (exited) { counts[1]++; return; }
-        if (++counts[0] === 400) timer ? setTimeout(exit, 1) : exit();
+        if (++counts[0] === 400) {
+          if (when === 'timer') setTimeout(exit, 1);
+          else if (when === 'caught') throwThenExit();
+          else exit();
+        }
       }
       ws.received = (ws.received || 0) + 1;
       if (ws.received % 40 === 0) burst(ws);

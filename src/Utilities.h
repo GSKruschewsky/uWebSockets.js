@@ -71,14 +71,23 @@ bool AskIfStopping(Isolate *isolate) {
     if (StackTrace::CurrentStackTrace(isolate, 1)->GetFrameCount()) {
         return false;
     }
-    ran = 0;
     Local<Context> context = isolate->GetCurrentContext();
-    Local<Function> probe;
-    if (Function::New(context, [](const FunctionCallbackInfo<Value> &) { ran = 1; }).ToLocal(&probe)) {
-        (void) node::MakeCallback(isolate, context->Global(), probe, 0, nullptr, {0, 0});
-    }
-    environmentState = ran ? RUNNING : STOPPING;
-    return !ran;
+    /* MakeCallback also runs the pending ticks and microtasks, after the probe. If one of them emits 'exit' the state is
+     * MAYBE_STOPPING again: ask once more. Should that repeat, the state stays and the next call asks. */
+    int attempts = 0;
+    do {
+        ran = 0;
+        environmentState = RUNNING;
+        Local<Function> probe;
+        if (Function::New(context, [](const FunctionCallbackInfo<Value> &) { ran = 1; }).ToLocal(&probe)) {
+            (void) node::MakeCallback(isolate, context->Global(), probe, 0, nullptr, {0, 0});
+        }
+        if (!ran) {
+            environmentState = STOPPING;
+            return true;
+        }
+    } while (environmentState == MAYBE_STOPPING && ++attempts < 2);
+    return false;
 }
 
 /* Returns empty if f threw, was cut short, or did not run because the environment is stopping */
