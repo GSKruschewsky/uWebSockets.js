@@ -52,9 +52,15 @@ using namespace v8;
 thread_local int insideLoopTurn = 0;
 thread_local int calledIntoJSThisTurn = 0;
 
+/* Set while the environment cleanup hook (addon.cpp) closes what is still open: no JavaScript may run then */
+thread_local int environmentStopping = 0;
+
 MaybeLocal<Value> CallJS(Isolate *isolate, Local<Function> f, int argc, Local<Value> *argv) {
     extern int calledIntoJS;
     extern thread_local int insideCorkCallback;
+    if (environmentStopping) {
+        return {};
+    }
     /* All calls we do into JS are properly corked, except for res.cork, where we increase the counter explicitly */
     insideCorkCallback++;
     MaybeLocal<Value> ret;

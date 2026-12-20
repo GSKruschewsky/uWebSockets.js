@@ -494,6 +494,11 @@ NODE_MODULE_INITIALIZER(Local<Object> exports, Local<Value> module, Local<Contex
 
         PerContextData *perContextData = (PerContextData *) arg;
 
+        /* A worker can be stopped (process.exit, terminate) with sockets still open. Node closes the worker's
+         * loop right after this hook: a poll left on it aborts the process, or fires into the memory freed below */
+        environmentStopping = 1;
+        us_loop_close_sockets((struct us_loop_t *) uWS::Loop::get());
+
         /* Freeing apps here, it could be done earlier but not sooner */
         perContextData->apps.clear();
         perContextData->sslApps.clear();
@@ -507,6 +512,7 @@ NODE_MODULE_INITIALIZER(Local<Object> exports, Local<Value> module, Local<Contex
 
         /* We can safely delete this since we no longer can call uWS.free */
         delete perContextData;
+        environmentStopping = 0;
 
     }, perContextData);
 }
