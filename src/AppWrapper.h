@@ -137,6 +137,7 @@ void uWS_App_ws(const FunctionCallbackInfo<Value> &args) {
 
             Local<Value> argv[3] = {resObject, reqObject, External::New(isolate, (void *) context)};
             CallJS(isolate, upgradeLf, 3, argv);
+            CloseIfStopping(res, resObject);
 
             /* Properly invalidate req */
             //reqObject->SetAlignedPointerInInternalField(0, nullptr);
@@ -478,6 +479,7 @@ void uWS_App_get(F f, const FunctionCallbackInfo<Value> &args) {
 
         Local<Value> argv[] = {resObject, reqObject};
         CallJS(isolate, cb.Get(isolate), 2, argv);
+        CloseIfStopping(res, resObject);
 
         /* Properly invalidate req */
         //reqObject->SetAlignedPointerInInternalField(0, nullptr);
@@ -976,6 +978,7 @@ void uWS_App(const FunctionCallbackInfo<Value> &args) {
 
                     Local<Value> argv[] = {resObject, reqObject};
                     CallJS(isolate, cb.Get(isolate), 2, argv);
+                    CloseIfStopping(res, resObject);
 
                     /* Properly invalidate req */
                     //reqObject->SetAlignedPointerInInternalField(0, nullptr);

@@ -352,6 +352,10 @@ struct HttpResponseWrapper {
                 /* We should check if this is really here! */
                 MaybeLocal<Value> maybeBoolean = CallJS(isolate, Local<Function>::New(isolate, p), 1, argv);
                 if (maybeBoolean.IsEmpty()) {
+                    /* Not the callback's fault if it did not get to return */
+                    if (environmentState == STOPPING) {
+                        return true;
+                    }
                     std::cerr << "Warning: uWS.HttpResponse.onWritable callback should return Boolean. See documentation for uWS.HttpResponse.onWritable and consult the user manual." << std::endl;
                     /* The default should be true, as it only adds a potential extra send, rather than erroneously avoid it */
                     return true;
