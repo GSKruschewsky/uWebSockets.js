@@ -107,6 +107,8 @@ Local<Value> RecvBufferView(Isolate *isolate, struct us_loop_t *loop, std::strin
 }
 
 void DetachRecvBufferViews(Isolate *isolate) {
+    /* The environment cleanup hook runs without a handle scope of its own when Node ends by itself */
+    HandleScope hs(isolate);
     for (int which = 0; which < 2; which++) {
         if (!recvBufferPf[which].IsEmpty()) {
             Local<ArrayBuffer>::New(isolate, recvBufferPf[which])->Detach();
