@@ -467,6 +467,7 @@ PerContextData *Main(Isolate *isolate, Local<Object> exports) {
 /* This is required when building as a Node.js addon */
 #ifndef ADDON_IS_HOST
 #include <node.h>
+#include <uv.h>
 extern "C" NODE_MODULE_EXPORT void
 NODE_MODULE_INITIALIZER(Local<Object> exports, Local<Value> module, Local<Context> context) {
     Isolate *isolate = Isolate::GetCurrent();
@@ -489,6 +490,20 @@ NODE_MODULE_INITIALIZER(Local<Object> exports, Local<Value> module, Local<Contex
         }
     });
 
+    /* In a worker the loop can still dispatch after process.exit() or an uncaught exception, also one in a timer or in
+     * another library's callback. Both emit 'exit' first: CallJS then asks Node before its next call. */
+    insideWorker = node::GetCurrentEventLoop(isolate) != uv_default_loop();
+    if (insideWorker) {
+        Local<Value> process, prependListener;
+        if (context->Global()->Get(context, String::NewFromUtf8Literal(isolate, "process")).ToLocal(&process) && process->IsObject()
+            && process.As<Object>()->Get(context, String::NewFromUtf8Literal(isolate, "prependListener")).ToLocal(&prependListener) && prependListener->IsFunction()) {
+            Local<Value> argv[2] = {String::NewFromUtf8Literal(isolate, "exit"), Function::New(context, [](const FunctionCallbackInfo<Value> &) {
+                environmentState = MAYBE_STOPPING;
+            }).ToLocalChecked()};
+            (void) prependListener.As<Function>()->Call(context, process, 2, argv);
+        }
+    }
+
     /* We cannot rely on process.exit or process.beforeExit when it comes to WorkerThreads */
     node::AddEnvironmentCleanupHook(isolate, [](void *arg) {
 
@@ -496,7 +511,7 @@ NODE_MODULE_INITIALIZER(Local<Object> exports, Local<Value> module, Local<Contex
 
         /* A worker can be stopped (process.exit, terminate) with sockets still open. Node closes the worker's
          * loop right after this hook: a poll left on it aborts the process, or fires into the memory freed below */
-        environmentStopping = 1;
+        environmentState = STOPPING;
         us_loop_close_sockets((struct us_loop_t *) uWS::Loop::get());
 
         /* Freeing apps here, it could be done earlier but not sooner */
@@ -512,7 +527,7 @@ NODE_MODULE_INITIALIZER(Local<Object> exports, Local<Value> module, Local<Contex
 
         /* We can safely delete this since we no longer can call uWS.free */
         delete perContextData;
-        environmentStopping = 0;
+        environmentState = RUNNING;
 
     }, perContextData);
 }

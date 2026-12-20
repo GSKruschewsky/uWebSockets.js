@@ -52,13 +52,49 @@ using namespace v8;
 thread_local int insideLoopTurn = 0;
 thread_local int calledIntoJSThisTurn = 0;
 
-/* Set while the environment cleanup hook (addon.cpp) closes what is still open: no JavaScript may run then */
-thread_local int environmentStopping = 0;
+/* A worker can be stopped (process.exit, terminate, an uncaught exception) while its loop still dispatches. On the main
+ * thread all of those end the process on the spot.
+ * MAYBE_STOPPING: 'exit' was emitted (addon.cpp), ask Node before the next call.
+ * STOPPING: Node is stopping this thread's environment, or its cleanup hook (addon.cpp) is closing what is still open.
+ * No JavaScript may run then. */
+enum { RUNNING, MAYBE_STOPPING, STOPPING };
+thread_local int environmentState = RUNNING;
+thread_local int insideWorker = 0;
 
+/* MakeCallback runs nothing once Node is stopping the environment, but a plain call does: process.exit() only cuts the
+ * current one short. There is no public way to ask, other than to see whether MakeCallback runs a function. That costs
+ * as much as the scope of a whole loop turn, so CallJS only asks when there is a reason to. */
+bool AskIfStopping(Isolate *isolate) {
+    static thread_local int ran;
+    HandleScope hs(isolate);
+    /* With JavaScript on the stack its exception may still be on the way through us, and V8 itself ends the calls */
+    if (StackTrace::CurrentStackTrace(isolate, 1)->GetFrameCount()) {
+        return false;
+    }
+    Local<Context> context = isolate->GetCurrentContext();
+    /* MakeCallback also runs the pending ticks and microtasks, after the probe. If one of them emits 'exit' the state is
+     * MAYBE_STOPPING again: ask once more. Should that repeat, the state stays and the next call asks. */
+    int attempts = 0;
+    do {
+        ran = 0;
+        environmentState = RUNNING;
+        Local<Function> probe;
+        if (Function::New(context, [](const FunctionCallbackInfo<Value> &) { ran = 1; }).ToLocal(&probe)) {
+            (void) node::MakeCallback(isolate, context->Global(), probe, 0, nullptr, {0, 0});
+        }
+        if (!ran) {
+            environmentState = STOPPING;
+            return true;
+        }
+    } while (environmentState == MAYBE_STOPPING && ++attempts < 2);
+    return false;
+}
+
+/* Returns empty if f threw, was cut short, or did not run because the environment is stopping */
 MaybeLocal<Value> CallJS(Isolate *isolate, Local<Function> f, int argc, Local<Value> *argv) {
     extern int calledIntoJS;
     extern thread_local int insideCorkCallback;
-    if (environmentStopping) {
+    if (environmentState != RUNNING && (environmentState == STOPPING || AskIfStopping(isolate))) {
         return {};
     }
     /* All calls we do into JS are properly corked, except for res.cork, where we increase the counter explicitly */
@@ -73,7 +109,21 @@ MaybeLocal<Value> CallJS(Isolate *isolate, Local<Function> f, int argc, Local<Va
         ret = node::MakeCallback(isolate, isolate->GetCurrentContext()->Global(), f, argc, argv, {0, 0});
     }
     insideCorkCallback--;
+    if (ret.IsEmpty() && insideWorker && insideLoopTurn) {
+        AskIfStopping(isolate);
+    }
     return ret;
+}
+
+/* Call after a request handler. uWS aborts the process if one returns with neither a response nor an abort handler. A
+ * handler that did not get to do either because its thread is stopping is not at fault: close the socket instead. */
+template <typename RES>
+void CloseIfStopping(RES *res, const Local<Object> &resObject) {
+    /* The pointer is cleared once responded, closed, aborted or upgraded: then res may be gone */
+    if (environmentState == STOPPING && getInternalPointer(resObject)) {
+        setInternalPointer(resObject, nullptr);
+        res->close();
+    }
 }
 
 Local<v8::ArrayBuffer> ArrayBuffer_New(Isolate *isolate, void *data, size_t length) {
