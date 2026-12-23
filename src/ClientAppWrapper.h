@@ -332,8 +332,10 @@ void uWS_ClientApp_ws(const FunctionCallbackInfo<Value> &args) {
             Local<String> statusTextStr = String::NewFromUtf8(isolate, statusText.data(), NewStringType::kNormal, statusText.length()).ToLocalChecked();
             Local<String> bodyStr = String::NewFromUtf8(isolate, body.data(), NewStringType::kNormal, body.length()).ToLocalChecked();
             
-            // Create req object using the correct template index
-            Local<Object> reqObject = perContextData->reqTemplate[std::is_same<CLIENTAPP, uWS::CliSSLApp>::value].Get(isolate)->Clone();
+            /* The handshake response is parsed into a uWS::HttpRequest over TCP and over TLS alike, so its wrapper
+             * is template 0; template 1 wraps HTTP/3 requests, and a TLS client handed that one crashed the process
+             * on the first method call (getHeader) */
+            Local<Object> reqObject = perContextData->reqTemplate[0].Get(isolate)->Clone();
             setInternalPointer(reqObject, req);//->SetAlignedPointerInInternalField(0, req);
 
             Local<Value> argv[5] = {statusStr, statusTextStr, bodyStr, reqObject, Integer::NewFromUnsigned(isolate, attempt)};

@@ -359,7 +359,9 @@ export interface WebSocketBehavior<UserData> {
      * @param status - HTTP status code as string (e.g., "403"), or "" when no HTTP response was parsed
      * @param statusText - HTTP status text (e.g., "Forbidden"), or "" when no HTTP response was parsed
      * @param body - Response body (or raw received bytes) as string
-     * @param req - HttpRequest object containing response headers (empty when no HTTP response was parsed)
+     * @param req - HttpRequest object containing response headers (empty when no HTTP response was parsed), valid
+     *              until the handler returns; req.getHeader('retry-after') works over TLS too (before v1.0.20 any
+     *              method call on it crashed a uWS.CliSSLApp process)
      * @param attempt - The number connect() returned for the attempt this rejection belongs to
      */
     rejectedHandshake?: (status: string, statusText: string, body: string, req: HttpRequest, attempt: number) => void | Promise<void>;
