@@ -12,6 +12,7 @@
 const uWS = require('../dist/uws.js');
 const os = require('os');
 const dns = require('dns');
+const net = require('net');
 
 const port = 9031;
 let failed = false;
@@ -35,7 +36,7 @@ const seen = [];
 const app = uWS.App().ws('/*', {
   open: (ws) => {
     const text = Buffer.from(ws.getRemoteAddressAsText()).toString();
-    seen.push(text.includes(':') ? 6 : 4);
+    seen.push({ family: text.includes(':') ? 6 : 4, text });
   },
   message: () => {},
 });
@@ -55,17 +56,17 @@ function run () {
     const st = steps[i++];
     let done = false;
     const before = seen.length;
-    const finish = (got) => {
+    const finish = (got, detail = '') => {
       if (done) return fail(`${st.name}: second outcome ${got}`);
       done = true;
-      if (got !== st.want) fail(`${st.name}: ${got} (want ${st.want})`);
-      else console.log(`${st.name}: ${got}`);
+      if (got !== st.want) fail(`${st.name}: ${got}${detail} (want ${st.want})`);
+      else console.log(`${st.name}: ${got}${detail}`);
       setImmediate(next);
     };
     const client = uWS.CliApp().ws({
       ...st.opts,
       // The server's open runs in the same loop turn as the client's or the one before it
-      open: (ws) => { setTimeout(() => { finish(seen.length > before ? `open IPv${seen[seen.length - 1]}` : 'open, server saw nothing'); ws.end(1000); }, 20); },
+      open: (ws) => { setTimeout(() => { const s = seen[seen.length - 1]; finish(seen.length > before ? `open IPv${s.family}` : 'open, server saw nothing', seen.length > before ? ` (server saw ${s.text})` : ''); ws.end(1000); }, 20); },
       message: () => {},
       close: () => {},
       rejectedHandshake: (status) => finish(`rejectedHandshake ${status}`),
@@ -85,9 +86,13 @@ app.listen('127.0.0.1', port, (token) => {
   // The library looks the name up for IPv6 like this lookup does, and dials the first answer
   dns.lookup('localhost', { family: 6, all: true }, (err, addrs) => {
     if (err) { console.log('localhost has no IPv6 address here: IPv6 cases skipped'); return run(); }
-    if (addrs[0].address !== '::1') { console.log(`localhost resolves to ${addrs.map(a => a.address).join(', ')} for IPv6 here: IPv6 cases skipped`); return run(); }
+    console.log(`localhost for IPv6: ${addrs.map(a => a.address).join(', ')}`);
+    if (addrs[0].address !== '::1') { console.log('IPv6 cases skipped'); return run(); }
     app.listen('::1', port, (token6) => {
       if (!token6) { console.log('no IPv6 loopback here: IPv6 cases skipped'); return run(); }
+      // Node's own IPv6 connection to the same name, for comparison
+      const s = net.connect({ host: 'localhost', port, family: 6 }, () => { console.log(`node net family 6 to localhost: from ${s.localAddress} to ${s.remoteAddress}`); s.destroy(); });
+      s.on('error', (e) => console.log(`node net family 6 to localhost: ${e.code}`));
       step('ipFamily 6 to localhost', `ws://localhost:${port}/`, { ipFamily: 6 }, 'open IPv6');
       step('localAddress ::1 to localhost', `ws://localhost:${port}/`, { localAddress: '::1' }, 'open IPv6');
       run();
