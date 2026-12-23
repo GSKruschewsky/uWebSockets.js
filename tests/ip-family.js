@@ -6,7 +6,9 @@
 //     name's first address failed in bind);
 //   - ipFamily 6 to a numeric IPv4 host, or with an IPv4 localAddress, fails with EAFNOSUPPORT;
 //   - ipFamily other than 0, 4 or 6 (or not a number) throws a TypeError from ws().
-// The IPv6 cases are skipped where the host has no IPv6 loopback or 'localhost' has no IPv6 address.
+// The IPv6 cases are skipped where the host has no IPv6 loopback or 'localhost' does not resolve to ::1 first for
+// IPv6 (some containers answer an IPv6 lookup of it with the IPv4-mapped ::ffff:127.0.0.1, which reaches the
+// IPv4 listener).
 const uWS = require('../dist/uws.js');
 const os = require('os');
 const dns = require('dns');
@@ -80,8 +82,10 @@ app.listen('127.0.0.1', port, (token) => {
   step('localAddress 127.0.0.1 to localhost', `ws://localhost:${port}/`, { localAddress: '127.0.0.1' }, 'open IPv4');
   step('ipFamily 6 to 127.0.0.1', `ws://127.0.0.1:${port}/`, { ipFamily: 6 }, 'EAFNOSUPPORT');
   step('ipFamily 6 with localAddress 127.0.0.1', `ws://localhost:${port}/`, { ipFamily: 6, localAddress: '127.0.0.1' }, 'EAFNOSUPPORT');
-  dns.lookup('localhost', { family: 6 }, (err) => {
+  // The library looks the name up for IPv6 like this lookup does, and dials the first answer
+  dns.lookup('localhost', { family: 6, all: true }, (err, addrs) => {
     if (err) { console.log('localhost has no IPv6 address here: IPv6 cases skipped'); return run(); }
+    if (addrs[0].address !== '::1') { console.log(`localhost resolves to ${addrs.map(a => a.address).join(', ')} for IPv6 here: IPv6 cases skipped`); return run(); }
     app.listen('::1', port, (token6) => {
       if (!token6) { console.log('no IPv6 loopback here: IPv6 cases skipped'); return run(); }
       step('ipFamily 6 to localhost', `ws://localhost:${port}/`, { ipFamily: 6 }, 'open IPv6');
