@@ -135,6 +135,18 @@ void uWS_ClientApp_ws(const FunctionCallbackInfo<Value> &args) {
             }
         }
 
+        /* ipFamily or default: 0 any, 4 IPv4 only, 6 IPv6 only (checked here: the C++ ws() would throw natively) */
+        MaybeLocal<Value> maybeIpFamily = behaviorObject->Get(isolate->GetCurrentContext(), String::NewFromUtf8(isolate, "ipFamily", NewStringType::kNormal).ToLocalChecked());
+        if (!maybeIpFamily.IsEmpty() && !maybeIpFamily.ToLocalChecked()->IsUndefined()) {
+            Local<Value> ipFamilyValue = maybeIpFamily.ToLocalChecked();
+            double ipFamily = ipFamilyValue->IsNumber() ? ipFamilyValue->NumberValue(isolate->GetCurrentContext()).ToChecked() : -1;
+            if (ipFamily != 0 && ipFamily != 4 && ipFamily != 6) {
+                args.GetReturnValue().Set(isolate->ThrowException(v8::Exception::TypeError(String::NewFromUtf8(isolate, "ipFamily must be 0 (any), 4 (IPv4 only) or 6 (IPv6 only).", NewStringType::kNormal).ToLocalChecked())));
+                return;
+            }
+            behavior.ipFamily = (unsigned char) ipFamily;
+        }
+
         /* customHeaders or default */
         MaybeLocal<Value> maybeCustomHeaders = behaviorObject->Get(isolate->GetCurrentContext(), String::NewFromUtf8(isolate, "customHeaders", NewStringType::kNormal).ToLocalChecked());
         if (!maybeCustomHeaders.IsEmpty() && !maybeCustomHeaders.ToLocalChecked()->IsUndefined() && maybeCustomHeaders.ToLocalChecked()->IsObject()) {
@@ -320,8 +332,10 @@ void uWS_ClientApp_ws(const FunctionCallbackInfo<Value> &args) {
             Local<String> statusTextStr = String::NewFromUtf8(isolate, statusText.data(), NewStringType::kNormal, statusText.length()).ToLocalChecked();
             Local<String> bodyStr = String::NewFromUtf8(isolate, body.data(), NewStringType::kNormal, body.length()).ToLocalChecked();
             
-            // Create req object using the correct template index
-            Local<Object> reqObject = perContextData->reqTemplate[std::is_same<CLIENTAPP, uWS::CliSSLApp>::value].Get(isolate)->Clone();
+            /* The handshake response is parsed into a uWS::HttpRequest over TCP and over TLS alike, so its wrapper
+             * is template 0; template 1 wraps HTTP/3 requests, and a TLS client handed that one crashed the process
+             * on the first method call (getHeader) */
+            Local<Object> reqObject = perContextData->reqTemplate[0].Get(isolate)->Clone();
             setInternalPointer(reqObject, req);//->SetAlignedPointerInInternalField(0, req);
 
             Local<Value> argv[5] = {statusStr, statusTextStr, bodyStr, reqObject, Integer::NewFromUnsigned(isolate, attempt)};
