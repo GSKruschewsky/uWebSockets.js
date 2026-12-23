@@ -1,6 +1,7 @@
 // Run inside the tests folder against the freshly built binaries in ../dist.
 // The client's ipFamily option and the family a localAddress implies, against one port listening on
-// 127.0.0.1 and on ::1 (the server's open handler records the client's address family):
+// 127.0.0.1 and on ::1, one server app on each (the app whose open handler runs tells the family; a server
+// WebSocket's getRemoteAddress is empty in open, so the address cannot):
 //   - ipFamily 4, and localAddress '127.0.0.1', reach ws://localhost over IPv4; ipFamily 6, and
 //     localAddress '::1', over IPv6 (before v1.0.20 a local address of the other family than the
 //     name's first address failed in bind);
@@ -12,7 +13,6 @@
 const uWS = require('../dist/uws.js');
 const os = require('os');
 const dns = require('dns');
-const net = require('net');
 
 const port = 9031;
 let failed = false;
@@ -31,15 +31,10 @@ for (const good of [0, 4, 6, undefined]) {
   try { uWS.CliApp().ws({ ipFamily: good, open: () => {} }); } catch (e) { fail(`ipFamily ${good} threw ${e}`); }
 }
 
-// The address family the server saw for each client, in arrival order of the opens
+// The family of the listener each client reached, in arrival order of the opens
 const seen = [];
-const app = uWS.App().ws('/*', {
-  open: (ws) => {
-    const text = Buffer.from(ws.getRemoteAddressAsText()).toString();
-    seen.push({ family: text.includes(':') ? 6 : 4, text });
-  },
-  message: () => {},
-});
+const server = (family) => uWS.App().ws('/*', { open: () => { seen.push(family); }, message: () => {} });
+const app = server(4), app6 = server(6);
 
 const steps = [];
 function step (name, url, opts, want) {
@@ -56,17 +51,17 @@ function run () {
     const st = steps[i++];
     let done = false;
     const before = seen.length;
-    const finish = (got, detail = '') => {
+    const finish = (got) => {
       if (done) return fail(`${st.name}: second outcome ${got}`);
       done = true;
-      if (got !== st.want) fail(`${st.name}: ${got}${detail} (want ${st.want})`);
-      else console.log(`${st.name}: ${got}${detail}`);
+      if (got !== st.want) fail(`${st.name}: ${got} (want ${st.want})`);
+      else console.log(`${st.name}: ${got}`);
       setImmediate(next);
     };
     const client = uWS.CliApp().ws({
       ...st.opts,
       // The server's open runs in the same loop turn as the client's or the one before it
-      open: (ws) => { setTimeout(() => { const s = seen[seen.length - 1]; finish(seen.length > before ? `open IPv${s.family}` : 'open, server saw nothing', seen.length > before ? ` (server saw ${s.text})` : ''); ws.end(1000); }, 20); },
+      open: (ws) => { setTimeout(() => { finish(seen.length > before ? `open IPv${seen[seen.length - 1]}` : 'open, server saw nothing'); ws.end(1000); }, 20); },
       message: () => {},
       close: () => {},
       rejectedHandshake: (status) => finish(`rejectedHandshake ${status}`),
@@ -88,11 +83,8 @@ app.listen('127.0.0.1', port, (token) => {
     if (err) { console.log('localhost has no IPv6 address here: IPv6 cases skipped'); return run(); }
     console.log(`localhost for IPv6: ${addrs.map(a => a.address).join(', ')}`);
     if (addrs[0].address !== '::1') { console.log('IPv6 cases skipped'); return run(); }
-    app.listen('::1', port, (token6) => {
+    app6.listen('::1', port, (token6) => {
       if (!token6) { console.log('no IPv6 loopback here: IPv6 cases skipped'); return run(); }
-      // Node's own IPv6 connection to the same name, for comparison
-      const s = net.connect({ host: 'localhost', port, family: 6 }, () => { console.log(`node net family 6 to localhost: from ${s.localAddress} to ${s.remoteAddress}`); s.destroy(); });
-      s.on('error', (e) => console.log(`node net family 6 to localhost: ${e.code}`));
       step('ipFamily 6 to localhost', `ws://localhost:${port}/`, { ipFamily: 6 }, 'open IPv6');
       step('localAddress ::1 to localhost', `ws://localhost:${port}/`, { localAddress: '::1' }, 'open IPv6');
       run();
