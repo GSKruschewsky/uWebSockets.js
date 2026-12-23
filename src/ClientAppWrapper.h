@@ -135,6 +135,18 @@ void uWS_ClientApp_ws(const FunctionCallbackInfo<Value> &args) {
             }
         }
 
+        /* ipFamily or default: 0 any, 4 IPv4 only, 6 IPv6 only (checked here: the C++ ws() would throw natively) */
+        MaybeLocal<Value> maybeIpFamily = behaviorObject->Get(isolate->GetCurrentContext(), String::NewFromUtf8(isolate, "ipFamily", NewStringType::kNormal).ToLocalChecked());
+        if (!maybeIpFamily.IsEmpty() && !maybeIpFamily.ToLocalChecked()->IsUndefined()) {
+            Local<Value> ipFamilyValue = maybeIpFamily.ToLocalChecked();
+            double ipFamily = ipFamilyValue->IsNumber() ? ipFamilyValue->NumberValue(isolate->GetCurrentContext()).ToChecked() : -1;
+            if (ipFamily != 0 && ipFamily != 4 && ipFamily != 6) {
+                args.GetReturnValue().Set(isolate->ThrowException(v8::Exception::TypeError(String::NewFromUtf8(isolate, "ipFamily must be 0 (any), 4 (IPv4 only) or 6 (IPv6 only).", NewStringType::kNormal).ToLocalChecked())));
+                return;
+            }
+            behavior.ipFamily = (unsigned char) ipFamily;
+        }
+
         /* customHeaders or default */
         MaybeLocal<Value> maybeCustomHeaders = behaviorObject->Get(isolate->GetCurrentContext(), String::NewFromUtf8(isolate, "customHeaders", NewStringType::kNormal).ToLocalChecked());
         if (!maybeCustomHeaders.IsEmpty() && !maybeCustomHeaders.ToLocalChecked()->IsUndefined() && maybeCustomHeaders.ToLocalChecked()->IsObject()) {

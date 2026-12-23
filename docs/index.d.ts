@@ -315,8 +315,15 @@ export interface WebSocketBehavior<UserData> {
      * (Buffer.from(view.buffer, view.byteOffset, view.byteLength) / TextDecoder / DataView over the view's buffer).
      * Defaults to false. */
     messageView?: boolean;
-    /** (Client only) Optional local address to bind the socket to. */
+    /** (Client only) Optional local address to bind the socket to. A host name is then reached over the local
+     * address's family (an IPv4 local address connects over IPv4 even where the name resolves to IPv6 first). */
     localAddress?: RecognizedString;
+    /** (Client only) Address family of this client's connections: 4 connects over IPv4 only, 6 over IPv6 only, 0 (the
+     * default) over the first address the host name resolves to (or localAddress's family). A host name without an
+     * address of that family fails its lookup (connectError with a resolve code), a numeric host or a localAddress of
+     * the other family fails with EAFNOSUPPORT. On a machine with both an IPv4 and an IPv6 address, one client per
+     * family spreads connections over both, for servers that limit connections per address. Any other value throws. */
+    ipFamily?: 0 | 4 | 6;
     /** (Client only) Optional custom headers to add to the WebSocket handshake request. */
     customHeaders?: { [key: string]: RecognizedString };
     /** Upgrade handler used to intercept HTTP upgrade requests and potentially upgrade to WebSocket.
