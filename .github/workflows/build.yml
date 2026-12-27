@@ -126,6 +126,8 @@ jobs:
           node connect-timeout.js
           node sni.js
           node close-notify.js
+          node ip-family.js
+          node rejected-tls.js
           cd ..
 
           # Every binary must register, load and pass the whole suite under its own Node.js major,
@@ -141,7 +143,7 @@ jobs:
             curl -fsSL "https://nodejs.org/dist/${NV}/node-${NV}-linux-${NODE_ARCH}.tar.gz" | tar xz -C "/opt/node-$NV" --strip-components=1
             "/opt/node-$NV/bin/node" -e "const uWS = require('./dist/uws.js'); if (typeof uWS.App !== 'function' || typeof uWS.nowNs !== 'function') throw new Error('incomplete module'); console.log('Node ' + process.version + ' (ABI ' + process.versions.modules + '): the binary loads')"
             cd tests
-            for t in smoke.js rxtimestamps.js messageview.js natural-exit.js worker-exit.js worker-stop.js hostname.js resolve-error.js connect-overlap.js connect-timeout.js sni.js close-notify.js; do
+            for t in smoke.js rxtimestamps.js messageview.js natural-exit.js worker-exit.js worker-stop.js hostname.js resolve-error.js connect-overlap.js connect-timeout.js sni.js close-notify.js ip-family.js rejected-tls.js; do
               echo "=== Node $NV: $t"
               "/opt/node-$NV/bin/node" "$t"
             done
